@@ -1,7 +1,7 @@
 // Chatroom relay: Cloudflare Worker + one Durable Object per room.
 // It only ever sees ciphertext, public keys and display names in join requests.
 // It stores the last KEEP events per room so people who were offline can catch up,
-// and encrypted files (up to MAX_FILE each, FILE_CAP per room, oldest dropped first).
+// and encrypted files (up to MAX_FILE each, deleted FILE_TTL after upload, FILE_CAP per room).
 
 import { DurableObject } from "cloudflare:workers";
 
@@ -20,6 +20,7 @@ const B64_RE = /^[A-Za-z0-9+/=_-]+$/;
 const MAX_FILE = 50 * 1024 * 1024;        // bytes per encrypted file
 const FILE_CAP = 1024 * 1024 * 1024;      // bytes of files kept per room; oldest go first
 const PIECE = 1024 * 1024;                // SQLite rows stay well under the 2 MB limit
+const FILE_TTL = 3 * 24 * 60 * 60 * 1000;  // files are deleted 3 days after upload
 
 function cors(origin) {
   return {
@@ -180,12 +181,13 @@ export class ChatRoom extends DurableObject {
     if (!size) { drop(); return new Response("empty\n", { status: 400 }); }
     this.sql.exec("INSERT INTO files (id, ts, size, pieces) VALUES (?, ?, ?, ?)", id, Date.now(), size, n);
     this.evictFiles();
+    await this.scheduleExpiry();
     return Response.json({ id, size });
   }
 
   getFile(id) {
-    const f = this.sql.exec("SELECT size, pieces FROM files WHERE id = ?", id).toArray()[0];
-    if (!f) return new Response("gone\n", { status: 404 });
+    const f = this.sql.exec("SELECT ts, size, pieces FROM files WHERE id = ?", id).toArray()[0];
+    if (!f || Date.now() - f.ts >= FILE_TTL) return new Response("gone\n", { status: 404 });
     const sql = this.sql;
     let n = 0;
     const body = new ReadableStream({
@@ -206,13 +208,30 @@ export class ChatRoom extends DurableObject {
     });
   }
 
+  deleteFile(id) {
+    this.sql.exec("DELETE FROM pieces WHERE fid = ?", id);
+    this.sql.exec("DELETE FROM files WHERE id = ?", id);
+  }
+
+  // One alarm per room, set for the next file to expire.
+  async scheduleExpiry() {
+    const next = this.sql.exec("SELECT MIN(ts) AS t FROM files").one().t;
+    if (next == null) { await this.ctx.storage.deleteAlarm(); return; }
+    await this.ctx.storage.setAlarm(next + FILE_TTL);
+  }
+
+  async alarm() {
+    const cutoff = Date.now() - FILE_TTL;
+    for (const f of this.sql.exec("SELECT id FROM files WHERE ts <= ?", cutoff).toArray()) this.deleteFile(f.id);
+    await this.scheduleExpiry();
+  }
+
   evictFiles() {
     let total = this.sql.exec("SELECT COALESCE(SUM(size), 0) AS s FROM files").one().s;
     if (total <= FILE_CAP) return;
     for (const f of this.sql.exec("SELECT id, size FROM files ORDER BY ts ASC").toArray()) {
       if (total <= FILE_CAP) break;
-      this.sql.exec("DELETE FROM pieces WHERE fid = ?", f.id);
-      this.sql.exec("DELETE FROM files WHERE id = ?", f.id);
+      this.deleteFile(f.id);
       total -= f.size;
     }
   }

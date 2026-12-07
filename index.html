@@ -188,6 +188,8 @@
   .fcard .meta small { font: 500 11px var(--mono); color: var(--dim); }
   .fcard button { border: 0; background: var(--base); box-shadow: var(--raised-sm); border-radius: 10px; padding: 8px 11px; font: 600 12.5px var(--sans); color: var(--accent); cursor: pointer; }
   .fcard button:active { box-shadow: var(--inset-sm); }
+  .fcard button:disabled { color: var(--dim); box-shadow: var(--inset-sm); cursor: default; }
+  .fcard.expired .ico { color: var(--dim); }
   .prev { margin: 8px -6px 2px; }
   .prev img, .prev video { display: block; max-width: 100%; max-height: 320px; border-radius: 12px; }
   .prev iframe { display: block; width: 300px; max-width: 100%; aspect-ratio: 16 / 9; border: 0; border-radius: 12px; }
@@ -351,8 +353,9 @@ var T = {
     today: 'Aujourd’hui', yesterday: 'Hier',
     you: 'Moi',
     tooBig: '« {name} » dépasse 50 Mo.',
+    expiredNote: 'Les fichiers sont effacés du relais après 3 jours.',
     sendFailed: 'Échec', sending: 'Envoi', encrypting: 'Chiffrement',
-    download: 'Ouvrir', play: 'Lire', loading: 'Déchiffrement…', gone: 'Fichier expiré',
+    download: 'Ouvrir', play: 'Lire', loading: 'Déchiffrement…', gone: 'Expiré',
     save: 'Enregistrer'
   },
   en: {
@@ -391,8 +394,9 @@ var T = {
     today: 'Today', yesterday: 'Yesterday',
     you: 'Me',
     tooBig: '“{name}” is over 50 MB.',
+    expiredNote: 'Files are deleted from the relay after 3 days.',
     sendFailed: 'Failed', sending: 'Sending', encrypting: 'Encrypting',
-    download: 'Open', play: 'Play', loading: 'Decrypting…', gone: 'File expired',
+    download: 'Open', play: 'Play', loading: 'Decrypting…', gone: 'Expired',
     save: 'Save'
   }
 };
@@ -758,7 +762,7 @@ function appendMessage(ev, live) {
     var b = el('div', 'bubble');
     if (!m) b.textContent = t('unreadable');
     else {
-      if (m.a && typeof m.a === 'object') b.append(attachmentView(m.a, key, roomId, wasNear));
+      if (m.a && typeof m.a === 'object') b.append(attachmentView(m.a, key, roomId, wasNear, ev.ts));
       if (m.x) { var txt = el('div'); var urls = linkify(txt, String(m.x)); b.append(txt); urlPreviews(b, urls); }
     }
     var tm = el('time', null, clock(ev.ts)); tm.dateTime = new Date(ev.ts).toISOString();
@@ -816,6 +820,7 @@ function renderRequests() {
 /* ---------- files ---------- */
 var FILE_URL = RELAY.replace(/^ws/, 'http').replace(/\/ws$/, '/file');
 var MAX_FILE = 50 * 1024 * 1024;
+var FILE_TTL = 3 * 24 * 60 * 60 * 1000;   // the relay deletes files 3 days after upload
 var plain = {};   // file id -> Promise of a local object URL (decrypted, or the sender's original)
 
 function fileAddr(room, id) {
@@ -884,7 +889,7 @@ function fetchPlain(a, key, roomId) {
 var ICON_FILE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5"/></svg>';
 var ICON_PLAY = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l10.5-6.5z"/></svg>';
 
-function attachmentView(a, key, roomId, wasNear) {
+function attachmentView(a, key, roomId, wasNear, ts) {
   var box = el('div', 'att');
   if (!/^[A-Za-z0-9_-]{16,64}$/.test(String(a.id)) || typeof a.iv !== 'string') { box.textContent = t('unreadable'); return box; }
   var kind = /^image\//.test(a.type) ? 'img' : /^video\//.test(a.type) ? 'vid' : /^audio\//.test(a.type) ? 'aud' : 'file';
@@ -907,6 +912,15 @@ function attachmentView(a, key, roomId, wasNear) {
     document.body.append(l); l.click(); l.remove();
   }
   function fileCard() { return card(ICON_FILE, t('download'), function (url, c) { saveAs(url); c.querySelector('button').textContent = t('download'); c.querySelector('button').disabled = false; }); }
+
+  // Past 3 days the relay has deleted it; don't ask (unless it's our own copy from this session).
+  if (ts && Date.now() - ts >= FILE_TTL && !plain[a.id]) {
+    var gone = card(kind === 'vid' || kind === 'aud' ? ICON_PLAY : ICON_FILE, t('gone'), function () {});
+    var gb = gone.querySelector('button'); gb.disabled = true; gb.title = t('expiredNote');
+    gone.classList.add('expired');
+    box.append(gone);
+    return box;
+  }
 
   if (kind === 'img' && a.size <= 20 * 1024 * 1024) {
     var ph = el('div', 'ph', t('loading')); box.append(ph);
