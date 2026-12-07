@@ -1,0 +1,834 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#e3e6eb">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Chatroom">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="referrer" content="no-referrer">
+<meta name="description" content="End-to-end encrypted family chat. RSA-2048 device keys, AES-256 messages.">
+<title>Chatroom</title>
+<style>
+  :root {
+    --base: #e3e6eb;
+    --base-2: #dadee4;
+    --hi: #ffffff;
+    --lo: #bcc2cc;
+    --ink: #262a31;
+    --ink-2: #4a505b;
+    --dim: #6a717d;
+    --rule: rgba(38, 42, 49, 0.10);
+    --accent: #6a4fd6;
+    --accent-soft: #e6e1f5;
+    --teal: #14a394;
+
+    --raised: 9px 9px 20px var(--lo), -9px -9px 20px var(--hi);
+    --raised-sm: 4px 4px 9px var(--lo), -4px -4px 9px var(--hi);
+    --inset: inset 5px 5px 11px var(--lo), inset -5px -5px 11px var(--hi);
+    --inset-sm: inset 2px 2px 5px var(--lo), inset -2px -2px 5px var(--hi);
+
+    --sans: "Avenir Next", "Avenir", "Segoe UI Variable Display", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--base); color: var(--ink); }
+  body {
+    font-family: var(--sans);
+    -webkit-font-smoothing: antialiased;
+    -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+  }
+  button, input, textarea { font: inherit; color: inherit; }
+  [hidden] { display: none !important; }
+
+  .app {
+    height: 100%; max-width: 760px; margin: 0 auto;
+    display: flex; flex-direction: column;
+    padding: calc(14px + env(safe-area-inset-top)) 16px calc(14px + env(safe-area-inset-bottom));
+  }
+
+  /* ---------- controls ---------- */
+  .key {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    padding: 12px 16px; border-radius: 14px; border: 0;
+    background: var(--base); box-shadow: var(--raised-sm);
+    font: 600 14px/1 var(--sans); letter-spacing: 0.01em; cursor: pointer;
+    transition: box-shadow 0.12s ease, transform 0.12s ease;
+  }
+  .key:active { box-shadow: var(--inset-sm); transform: translateY(1px); }
+  .key:focus-visible, .round:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  .key.primary { color: var(--accent); }
+  .key.wide { width: 100%; padding: 15px 16px; }
+  .key:disabled { color: var(--dim); box-shadow: var(--inset-sm); cursor: default; }
+
+  .round {
+    width: 44px; height: 44px; flex: none; border-radius: 50%; border: 0; padding: 0;
+    background: var(--base); box-shadow: var(--raised-sm); cursor: pointer;
+    display: inline-grid; place-items: center; color: var(--ink-2);
+  }
+  .round:active { box-shadow: var(--inset-sm); }
+  .round svg { width: 20px; height: 20px; }
+
+  .field {
+    width: 100%; border: 0; border-radius: 14px; background: var(--base); box-shadow: var(--inset);
+    padding: 14px 16px; font-size: 16px; outline: none;
+  }
+  .field:focus { box-shadow: var(--inset), 0 0 0 2px rgba(106, 79, 214, 0.35); }
+  label.lab { display: block; font: 600 10.5px var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--dim); margin: 0 4px 8px; }
+
+  .seg { display: inline-flex; padding: 4px; border-radius: 12px; box-shadow: var(--inset-sm); }
+  .seg button { border: 0; background: none; padding: 7px 11px; border-radius: 9px; font: 600 11px var(--mono); letter-spacing: 0.08em; color: var(--dim); cursor: pointer; }
+  .seg button.on { background: var(--base); box-shadow: var(--raised-sm); color: var(--ink); }
+
+  /* ---------- home ---------- */
+  .home { flex: 1; overflow-y: auto; padding: 6px 4px 20px; }
+  .brand { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin: 10px 4px 26px; }
+  .brand h1 { margin: 0; font-size: 44px; line-height: 0.95; font-weight: 700; letter-spacing: -0.025em; }
+  .brand h1 em { font-style: normal; font-weight: 500; color: var(--dim); }
+  .brand .sub { margin-top: 8px; font: 500 12px/1.4 var(--mono); color: var(--dim); letter-spacing: 0.04em; }
+
+  .panel { background: var(--base); border-radius: 26px; box-shadow: var(--raised); padding: 22px 20px; margin-bottom: 26px; }
+  .panel + .panel { margin-top: 4px; }
+  .panel h2 { margin: 0 4px 16px; font-size: 15px; font-weight: 600; letter-spacing: 0.02em; }
+  .stack { display: grid; gap: 16px; }
+
+  .rooms { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+  .rooms li { display: flex; align-items: center; gap: 10px; }
+  .rooms .open { flex: 1; justify-content: space-between; text-align: left; }
+  .rooms .open small { font: 500 11px var(--mono); color: var(--dim); letter-spacing: 0.06em; }
+  .empty { margin: 0 4px; color: var(--dim); font-size: 14.5px; line-height: 1.5; }
+  .note { margin: 0 4px; color: var(--ink-2); font-size: 14px; line-height: 1.55; }
+  .note b { font-weight: 600; }
+
+  /* ---------- room ---------- */
+  .room { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+  .bar { display: flex; align-items: center; gap: 10px; padding: 2px 0 14px; }
+  .bar .title { flex: 1; min-width: 0; }
+  .bar h2 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .status { display: flex; align-items: center; gap: 7px; margin-top: 4px; font: 600 10.5px var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--dim); }
+  .led { width: 8px; height: 8px; border-radius: 50%; background: #b9bec7; box-shadow: 0 0 0 3px var(--base-2); }
+  .led.on { background: var(--teal); box-shadow: 0 0 0 3px var(--base-2), 0 0 7px rgba(20, 163, 148, 0.6); }
+  .led.wait { background: #c9a54a; }
+
+  .screen {
+    flex: 1; min-height: 0; border-radius: 24px; box-shadow: var(--inset); background: var(--base-2);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .log { flex: 1; overflow-y: auto; padding: 16px 14px 10px; display: flex; flex-direction: column; gap: 4px; overscroll-behavior: contain; }
+
+  .msg { max-width: 82%; align-self: flex-start; margin-top: 6px; }
+  .msg .who { font: 600 10.5px var(--mono); letter-spacing: 0.06em; color: var(--teal); margin: 0 12px 5px; }
+  .msg .bubble {
+    background: var(--base); border-radius: 18px 18px 18px 6px; box-shadow: 3px 3px 7px var(--lo), -3px -3px 7px var(--hi);
+    padding: 10px 14px 8px; font-size: 16px; line-height: 1.42; white-space: pre-wrap; overflow-wrap: anywhere;
+  }
+  .msg time { display: block; text-align: right; margin-top: 4px; font: 500 10px var(--mono); color: var(--dim); }
+  .msg.cont { margin-top: 0; }
+  .msg.cont .who { display: none; }
+  .msg.me { align-self: flex-end; }
+  .msg.me .bubble { background: var(--accent-soft); border-radius: 18px 18px 6px 18px; }
+  .msg.bad .bubble { color: var(--dim); font-style: italic; }
+
+  .sys { align-self: center; margin: 12px 0 6px; font: 500 11px/1.4 var(--mono); color: var(--dim); letter-spacing: 0.04em; text-align: center; }
+  .day { align-self: center; margin: 14px 0 4px; padding: 5px 11px; border-radius: 10px; box-shadow: var(--inset-sm); font: 600 10.5px var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--dim); }
+
+  .wait { margin: auto; text-align: center; padding: 26px 18px; max-width: 380px; }
+  .wait h3 { margin: 0 0 10px; font-size: 18px; }
+  .wait p { margin: 0 0 18px; color: var(--ink-2); line-height: 1.5; font-size: 15px; }
+
+  .code {
+    display: inline-block; padding: 14px 18px; border-radius: 16px; box-shadow: var(--inset); background: #d7dbd2;
+    font: 600 18px/1.3 var(--mono); letter-spacing: 0.06em; color: #2c3a2a; word-spacing: 0.15em; white-space: nowrap;
+  }
+  .code.sm { font-size: 15px; padding: 10px 14px; }
+
+  .reqs { display: grid; gap: 12px; padding: 12px 12px 0; }
+  .req { background: var(--base); border-radius: 18px; box-shadow: var(--raised-sm); padding: 14px 14px 14px; }
+  .req h4 { margin: 0 0 6px; font-size: 15px; }
+  .req p { margin: 0 0 10px; font-size: 13.5px; color: var(--ink-2); line-height: 1.45; }
+  .req .row { display: flex; gap: 10px; margin-top: 12px; }
+  .req .row .key { flex: 1; }
+
+  .compose { display: flex; align-items: flex-end; gap: 12px; padding-top: 14px; }
+  .compose textarea {
+    flex: 1; resize: none; max-height: 140px; min-height: 50px; line-height: 1.35;
+    border-radius: 25px; padding: 14px 18px;
+  }
+  .send { width: 50px; height: 50px; color: var(--accent); }
+  .send:disabled { color: var(--lo); box-shadow: var(--inset-sm); cursor: default; }
+
+  /* ---------- sheet ---------- */
+  .veil { position: fixed; inset: 0; background: rgba(38, 42, 49, 0.22); display: grid; place-items: end center; z-index: 10; padding: 16px; }
+  .sheet {
+    width: 100%; max-width: 520px; background: var(--base); border-radius: 26px; box-shadow: var(--raised);
+    padding: 22px 20px calc(20px + env(safe-area-inset-bottom));
+  }
+  @media (min-width: 640px) { .veil { place-items: center; } }
+  .sheet h3 { margin: 0 4px 10px; font-size: 18px; }
+  .sheet p { margin: 0 4px 16px; color: var(--ink-2); font-size: 14.5px; line-height: 1.5; }
+  .sheet .linkbox { font: 500 12.5px/1.45 var(--mono); word-break: break-all; padding: 12px 14px; border-radius: 14px; box-shadow: var(--inset); margin-bottom: 16px; user-select: all; -webkit-user-select: all; }
+  .sheet .row { display: flex; gap: 12px; flex-wrap: wrap; }
+  .sheet .row .key { flex: 1; min-width: 120px; }
+
+  .toast {
+    position: fixed; left: 50%; bottom: calc(96px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+    background: var(--base); box-shadow: var(--raised-sm); border-radius: 14px; padding: 11px 16px;
+    font: 600 13px var(--sans); z-index: 20; max-width: calc(100% - 40px); text-align: center;
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- ===== home ===== -->
+  <section class="home" id="home" hidden>
+    <div class="brand">
+      <div>
+        <h1>Chat<em>room</em></h1>
+        <div class="sub" data-t="tag"></div>
+      </div>
+      <div class="seg" id="lang"><button data-l="fr">FR</button><button data-l="en">EN</button></div>
+    </div>
+
+    <div class="panel stack">
+      <div>
+        <label class="lab" for="myName" data-t="yourName"></label>
+        <input class="field" id="myName" maxlength="40" autocomplete="nickname" spellcheck="false">
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2 data-t="rooms"></h2>
+      <ul class="rooms" id="roomList"></ul>
+      <p class="empty" id="noRooms" data-t="noRooms"></p>
+    </div>
+
+    <div class="panel stack">
+      <h2 data-t="newRoom" style="margin-bottom:0"></h2>
+      <div>
+        <label class="lab" for="newLabel" data-t="roomName"></label>
+        <input class="field" id="newLabel" maxlength="40" spellcheck="false">
+      </div>
+      <button class="key wide primary" id="createBtn" data-t="create"></button>
+    </div>
+
+    <div class="panel stack">
+      <p class="note" data-t="howItWorks"></p>
+      <p class="note" data-t="homeHint"></p>
+      <p class="note"><span data-t="myCode"></span><br><br><span class="code sm" id="homeCode">…</span></p>
+    </div>
+  </section>
+
+  <!-- ===== room ===== -->
+  <section class="room" id="room" hidden>
+    <div class="bar">
+      <button class="round" id="backBtn" aria-label="Back">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>
+      </button>
+      <div class="title">
+        <h2 id="roomTitle"></h2>
+        <div class="status"><span class="led" id="led"></span><span id="statusText"></span></div>
+      </div>
+      <button class="round" id="codeBtn" aria-label="Code">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></svg>
+      </button>
+      <button class="round" id="inviteBtn" aria-label="Invite">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="8" r="3.5"/><path d="M3.5 19c.8-3.4 3.4-5 6.5-5s5.7 1.6 6.5 5M19 8v6M16 11h6"/></svg>
+      </button>
+    </div>
+
+    <div class="screen">
+      <div class="reqs" id="reqs"></div>
+      <div class="log" id="log" aria-live="polite"></div>
+    </div>
+
+    <div class="compose">
+      <textarea class="field" id="text" rows="1" maxlength="4000"></textarea>
+      <button class="round send" id="sendBtn" aria-label="Send" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5.5 11.5L12 5l6.5 6.5"/></svg>
+      </button>
+    </div>
+  </section>
+
+</div>
+
+<div class="veil" id="veil" hidden><div class="sheet" id="sheet" role="dialog" aria-modal="true"></div></div>
+
+<script>
+'use strict';
+
+/* ---------------------------------------------------------------------
+   Relay address. Deploy worker/ with `npx wrangler deploy`; this is the
+   address it prints.
+   --------------------------------------------------------------------- */
+var RELAY = 'wss://chatroom-relay.iraymalone.workers.dev/ws';
+(function () {
+  // Local testing only: ?relay=ws://localhost:8787/ws
+  var local = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+  var p = new URLSearchParams(location.search).get('relay');
+  if (local && p) RELAY = p;
+})();
+
+/* ---------- text ---------- */
+var T = {
+  fr: {
+    tag: 'Chiffré de bout en bout · RSA-2048 + AES-256',
+    yourName: 'Ton nom',
+    rooms: 'Mes salles',
+    noRooms: 'Aucune salle sur cet appareil. Crée-en une, ou ouvre un lien d’invitation.',
+    newRoom: 'Nouvelle salle',
+    roomName: 'Nom de la salle',
+    defaultRoom: 'Famille',
+    create: 'Créer la salle',
+    howItWorks: '<b>Comment ça marche.</b> Chaque appareil crée sa propre clé RSA-2048, qui ne quitte jamais l’appareil. Les messages sont chiffrés en AES-256 avant d’être envoyés : le relais ne voit que du texte illisible. Pour entrer, une personne ouvre le lien d’invitation, puis un membre l’accepte après avoir comparé son code.',
+    homeHint: '<b>Sur iPhone,</b> ajoute la page à l’écran d’accueil (Partager → Sur l’écran d’accueil). Sinon Safari peut effacer tes clés après quelques jours sans visite.',
+    myCode: 'Code de cet appareil :',
+    needName: 'Entre ton nom d’abord.',
+    invite: 'Inviter quelqu’un',
+    inviteText: 'Envoie ce lien en privé (texto, courriel). Même avec le lien, la personne devra être acceptée par quelqu’un qui compare son code.',
+    copy: 'Copier', copied: 'Lien copié', share: 'Partager', close: 'Fermer',
+    codeTitle: 'Code de cet appareil',
+    codeText: 'Ce code identifie la clé de cet appareil. Quand tu demandes à entrer, lis-le à la personne qui t’accepte.',
+    remove: 'Retirer la salle de cet appareil',
+    removeAsk: 'Retirer « {label} » de cet appareil ? Tu devras être invité et accepté de nouveau.',
+    waitTitle: 'En attente d’approbation',
+    waitText: 'Appelle ou va voir un membre de la salle et lis-lui ce code. Il doit voir exactement le même avant de t’accepter.',
+    reqTitle: '{name} veut entrer',
+    reqText: 'Vérifie que son écran affiche ce code, au téléphone ou en personne :',
+    approve: 'Accepter', ignore: 'Ignorer',
+    letIn: '{by} a fait entrer {name}',
+    created: 'Aucun message pour l’instant. Invite quelqu’un avec le bouton en haut à droite.',
+    placeholder: 'Message',
+    online: '{n} en ligne', connecting: 'Connexion…', offline: 'Hors ligne · reconnexion',
+    rejected: 'Lien refusé par le relais',
+    unreadable: 'Message illisible',
+    noCrypto: 'Ce navigateur ne peut pas faire le chiffrement nécessaire. Ouvre la page en HTTPS dans Safari, Chrome ou Firefox récent.',
+    badInvite: 'Ce lien d’invitation est incomplet.',
+    today: 'Aujourd’hui', yesterday: 'Hier',
+    you: 'Moi'
+  },
+  en: {
+    tag: 'End-to-end encrypted · RSA-2048 + AES-256',
+    yourName: 'Your name',
+    rooms: 'My rooms',
+    noRooms: 'No rooms on this device yet. Create one, or open an invite link.',
+    newRoom: 'New room',
+    roomName: 'Room name',
+    defaultRoom: 'Family',
+    create: 'Create room',
+    howItWorks: '<b>How it works.</b> Each device makes its own RSA-2048 key, which never leaves the device. Messages are encrypted with AES-256 before they are sent, so the relay only sees scrambled text. To get in, someone opens the invite link, then a member lets them in after comparing their code.',
+    homeHint: '<b>On iPhone,</b> add this page to your Home Screen (Share → Add to Home Screen). Otherwise Safari may erase your keys after a few days without a visit.',
+    myCode: 'This device’s code:',
+    needName: 'Enter your name first.',
+    invite: 'Invite someone',
+    inviteText: 'Send this link privately (text, email). Even with the link, they still need someone to let them in after comparing their code.',
+    copy: 'Copy', copied: 'Link copied', share: 'Share', close: 'Close',
+    codeTitle: 'This device’s code',
+    codeText: 'This code identifies this device’s key. When you ask to join, read it to the person letting you in.',
+    remove: 'Remove room from this device',
+    removeAsk: 'Remove “{label}” from this device? You will need to be invited and let in again.',
+    waitTitle: 'Waiting to be let in',
+    waitText: 'Call or go see a member of the room and read them this code. They should see exactly the same one before letting you in.',
+    reqTitle: '{name} wants to join',
+    reqText: 'Check that their screen shows this code, by phone or in person:',
+    approve: 'Let in', ignore: 'Ignore',
+    letIn: '{by} let {name} in',
+    created: 'No messages yet. Invite someone with the button at the top right.',
+    placeholder: 'Message',
+    online: '{n} online', connecting: 'Connecting…', offline: 'Offline · reconnecting',
+    rejected: 'Link refused by the relay',
+    unreadable: 'Unreadable message',
+    noCrypto: 'This browser can’t do the encryption this needs. Open the page over HTTPS in a recent Safari, Chrome or Firefox.',
+    badInvite: 'This invite link is incomplete.',
+    today: 'Today', yesterday: 'Yesterday',
+    you: 'Me'
+  }
+};
+
+var LS = {
+  get: function (k, d) { try { var v = localStorage.getItem('chatroom.' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set: function (k, v) { try { localStorage.setItem('chatroom.' + k, JSON.stringify(v)); } catch (e) {} }
+};
+
+var lang = LS.get('lang', /^fr/i.test(navigator.language || '') ? 'fr' : 'en');
+function t(k, vars) {
+  var s = (T[lang] && T[lang][k]) || T.en[k] || k;
+  if (vars) s = s.replace(/\{(\w+)\}/g, function (_, n) { return vars[n] == null ? '' : vars[n]; });
+  return s;
+}
+var HTML_KEYS = { howItWorks: 1, homeHint: 1 };
+function applyLang() {
+  document.documentElement.lang = lang;
+  document.querySelectorAll('[data-t]').forEach(function (el) {
+    var k = el.getAttribute('data-t');
+    if (HTML_KEYS[k]) el.innerHTML = t(k); else el.textContent = t(k);
+  });
+  document.querySelectorAll('#lang button').forEach(function (b) { b.classList.toggle('on', b.dataset.l === lang); });
+  $('text').placeholder = t('placeholder');
+  if (!$('newLabel').value || $('newLabel').value === T.fr.defaultRoom || $('newLabel').value === T.en.defaultRoom) $('newLabel').value = t('defaultRoom');
+  if (state.room) { renderStatus(); rerender(); }
+}
+
+/* ---------- helpers ---------- */
+function $(id) { return document.getElementById(id); }
+function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+var enc = new TextEncoder(), dec = new TextDecoder();
+function b64(buf) { var s = '', a = new Uint8Array(buf); for (var i = 0; i < a.length; i++) s += String.fromCharCode(a[i]); return btoa(s); }
+function unb64(s) { var b = atob(s), a = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; }
+function rand(n) { return b64(crypto.getRandomValues(new Uint8Array(n))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+
+var toastTimer;
+function toast(msg) {
+  var old = document.querySelector('.toast'); if (old) old.remove();
+  var d = el('div', 'toast', msg); document.body.appendChild(d);
+  clearTimeout(toastTimer); toastTimer = setTimeout(function () { d.remove(); }, 2600);
+}
+
+/* ---------- key storage (IndexedDB keeps CryptoKeys without exposing them) ---------- */
+var dbp;
+function db() {
+  if (!dbp) dbp = new Promise(function (res, rej) {
+    var r = indexedDB.open('chatroom', 1);
+    r.onupgradeneeded = function () { r.result.createObjectStore('keys'); };
+    r.onsuccess = function () { res(r.result); };
+    r.onerror = function () { rej(r.error); };
+  });
+  return dbp;
+}
+function idb(mode, fn) {
+  return db().then(function (d) {
+    return new Promise(function (res, rej) {
+      var tx = d.transaction('keys', mode), st = tx.objectStore('keys'), out;
+      var req = fn(st); if (req) req.onsuccess = function () { out = req.result; };
+      tx.oncomplete = function () { res(out); };
+      tx.onerror = tx.onabort = function () { rej(tx.error); };
+    });
+  });
+}
+function kget(k) { return idb('readonly', function (s) { return s.get(k); }); }
+function kput(k, v) { return idb('readwrite', function (s) { s.put(v, k); }); }
+function kdel(k) { return idb('readwrite', function (s) { s.delete(k); }); }
+
+/* ---------- crypto ---------- */
+var RSA = { name: 'RSA-OAEP', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' };
+var me = { keys: null, pub: '', fp: '' };
+
+async function fingerprint(spkiBytes) {
+  var h = new Uint8Array(await crypto.subtle.digest('SHA-256', spkiBytes));
+  var n = 0n;
+  for (var i = 0; i < 8; i++) n = (n << 8n) | BigInt(h[i]);
+  var s = (n % 10000000000000000n).toString().padStart(16, '0');
+  return s.slice(0, 4) + ' ' + s.slice(4, 8) + ' ' + s.slice(8, 12) + ' ' + s.slice(12);
+}
+
+async function loadDevice() {
+  var keys = await kget('device');
+  if (!keys) {
+    // Private key is non-extractable: it can be used here but never read out.
+    keys = await crypto.subtle.generateKey(RSA, false, ['wrapKey', 'unwrapKey']);
+    await kput('device', keys);
+  }
+  var spki = await crypto.subtle.exportKey('spki', keys.publicKey);
+  me.keys = keys; me.pub = b64(spki); me.fp = await fingerprint(spki);
+}
+
+async function sealMessage(key, roomId, obj) {
+  var iv = crypto.getRandomValues(new Uint8Array(12));
+  var ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv, additionalData: enc.encode(roomId) }, key, enc.encode(JSON.stringify(obj)));
+  return { type: 'msg', iv: b64(iv), ct: b64(ct) };
+}
+async function openMessage(key, roomId, ev) {
+  var pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(ev.iv), additionalData: enc.encode(roomId) }, key, unb64(ev.ct));
+  return JSON.parse(dec.decode(pt));
+}
+async function wrapFor(pubB64, roomKey) {
+  var pub = await crypto.subtle.importKey('spki', unb64(pubB64), { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['wrapKey']);
+  return b64(await crypto.subtle.wrapKey('raw', roomKey, pub, { name: 'RSA-OAEP' }));
+}
+async function unwrapMine(wrapped) {
+  return crypto.subtle.unwrapKey('raw', unb64(wrapped), me.keys.privateKey, { name: 'RSA-OAEP' },
+    { name: 'AES-GCM' }, true, ['encrypt', 'decrypt']);
+}
+
+/* ---------- rooms on this device ---------- */
+function rooms() { return LS.get('rooms', []); }
+function saveRooms(r) { LS.set('rooms', r); }
+function addRoom(room) {
+  var r = rooms().filter(function (x) { return x.id !== room.id; });
+  r.unshift(room); saveRooms(r);
+}
+function inviteLink(room) {
+  return location.origin + location.pathname + '#join=' + room.id + '.' + room.t + '.' + encodeURIComponent(room.label);
+}
+
+/* ---------- state ---------- */
+var state = {
+  room: null, key: null, ws: null, retry: 0, timer: null, ping: null,
+  events: [], joins: {}, granted: {}, ready: false, online: 0, conn: 'connecting'
+};
+
+function resetRoomState() {
+  state.events = []; state.joins = {}; state.granted = {}; state.ready = false; state.online = 0; state.key = null;
+}
+
+/* ---------- home ---------- */
+function showHome() {
+  closeSocket();
+  state.room = null;
+  $('room').hidden = true; $('home').hidden = false;
+  if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+  var list = $('roomList'); list.textContent = '';
+  var r = rooms();
+  $('noRooms').hidden = r.length > 0;
+  r.forEach(function (room) {
+    var li = el('li');
+    var b = el('button', 'key open'); b.append(el('span', null, room.label));
+    b.onclick = function () { openRoom(room); };
+    li.append(b); list.append(li);
+  });
+  $('homeCode').textContent = me.fp;
+}
+
+$('createBtn').onclick = async function () {
+  var name = $('myName').value.trim();
+  if (!name) { $('myName').focus(); toast(t('needName')); return; }
+  var label = $('newLabel').value.trim() || t('defaultRoom');
+  var room = { id: rand(16), t: rand(24), label: label.slice(0, 40) };
+  var key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
+  await kput('room:' + room.id, key);
+  addRoom(room);
+  openRoom(room);
+};
+$('myName').addEventListener('input', function () { LS.set('name', $('myName').value.trim().slice(0, 40)); });
+document.querySelectorAll('#lang button').forEach(function (b) {
+  b.onclick = function () { lang = b.dataset.l; LS.set('lang', lang); applyLang(); };
+});
+
+/* ---------- room ---------- */
+async function openRoom(room) {
+  if (!myName()) { showHome(); $('myName').focus(); toast(t('needName')); return; }
+  closeSocket();
+  resetRoomState();
+  state.room = room;
+  state.key = (await kget('room:' + room.id)) || null;
+  $('home').hidden = true; $('room').hidden = false;
+  $('roomTitle').textContent = room.label;
+  rerender();
+  connect();
+}
+function myName() { return (LS.get('name', '') || '').trim(); }
+
+$('backBtn').onclick = showHome;
+$('inviteBtn').onclick = function () { inviteSheet(); };
+$('codeBtn').onclick = function () { codeSheet(); };
+
+function connect() {
+  var room = state.room; if (!room) return;
+  state.conn = 'connecting'; renderStatus();
+  var url = RELAY + '?room=' + encodeURIComponent(room.id) + '&t=' + encodeURIComponent(room.t);
+  var ws;
+  try { ws = new WebSocket(url); } catch (e) { scheduleReconnect(); return; }
+  state.ws = ws;
+  var gotData = false;
+  ws.onopen = function () { state.retry = 0; };
+  ws.onmessage = function (e) {
+    if (ws !== state.ws) return;
+    if (e.data === 'pong') return;
+    gotData = true;
+    var m; try { m = JSON.parse(e.data); } catch (err) { return; }
+    if (m.type === 'history') { state.events = state.events.concat(m.events || []); }
+    else if (m.type === 'ready') { onReady(); }
+    else if (m.type === 'event') { onEvent(m.event); }
+    else if (m.type === 'presence') { state.online = m.n; renderStatus(); }
+  };
+  ws.onclose = function () {
+    if (ws !== state.ws) return;
+    clearInterval(state.ping);
+    // A socket that closes before sending anything was most likely refused (bad invite).
+    state.conn = gotData ? 'offline' : (state.retry > 2 ? 'rejected' : 'offline');
+    renderStatus();
+    scheduleReconnect();
+  };
+  clearInterval(state.ping);
+  state.ping = setInterval(function () { if (ws.readyState === 1) ws.send('ping'); }, 25000);
+}
+function scheduleReconnect() {
+  clearTimeout(state.timer);
+  var wait = Math.min(30000, 1000 * Math.pow(2, state.retry++));
+  state.timer = setTimeout(function () { if (state.room) { resetRoomStateKeepKey(); connect(); } }, wait);
+}
+function resetRoomStateKeepKey() { var k = state.key; resetRoomState(); state.key = k; }
+function closeSocket() {
+  clearTimeout(state.timer); clearInterval(state.ping);
+  if (state.ws) { var w = state.ws; state.ws = null; try { w.close(); } catch (e) {} }
+}
+document.addEventListener('visibilitychange', function () {
+  // Phones drop sockets in the background; reconnect right away on return.
+  if (document.visibilityState === 'visible' && state.room && (!state.ws || state.ws.readyState > 1)) {
+    state.retry = 0; resetRoomStateKeepKey(); connect();
+  }
+});
+
+async function onReady() {
+  state.conn = 'on';
+  state.ready = true;
+  // Index joins and grants, pick up our key if someone let us in while we were away.
+  state.events.forEach(indexEvent);
+  if (!state.key) await tryUnwrap();
+  rerender();
+  renderStatus();
+  if (!state.key) askToJoin();
+}
+
+function indexEvent(ev) {
+  if (ev.type === 'join') state.joins[ev.fp] = ev;
+  else if (ev.type === 'grant') state.granted[ev.to] = ev;
+}
+
+async function tryUnwrap() {
+  var g = state.granted[me.fp];
+  if (!g) return false;
+  try {
+    var key = await unwrapMine(g.key);
+    await kput('room:' + state.room.id, key);
+    state.key = key;
+    return true;
+  } catch (e) { return false; }
+}
+
+function askToJoin() {
+  if (state.joins[me.fp] || !state.ws || state.ws.readyState !== 1) return;
+  state.ws.send(JSON.stringify({ type: 'join', name: myName(), fp: me.fp, pub: me.pub }));
+}
+
+async function onEvent(ev) {
+  state.events.push(ev);
+  indexEvent(ev);
+  if (ev.type === 'grant' && ev.to === me.fp && !state.key) {
+    if (await tryUnwrap()) { rerender(); return; }
+  }
+  if (ev.type === 'msg') appendMessage(ev, true);
+  else if (ev.type === 'grant') { appendGrant(ev); renderRequests(); }
+  else if (ev.type === 'join') renderRequests();
+}
+
+function send() {
+  var text = $('text').value.trim();
+  if (!text || !state.key || !state.ws || state.ws.readyState !== 1) return;
+  var room = state.room;
+  sealMessage(state.key, room.id, { n: myName(), f: me.fp, x: text }).then(function (m) {
+    state.ws.send(JSON.stringify(m));
+    $('text').value = ''; autosize(); updateSend();
+  });
+}
+$('sendBtn').onclick = send;
+$('text').addEventListener('keydown', function (e) {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !('ontouchstart' in window)) { e.preventDefault(); send(); }
+});
+$('text').addEventListener('input', function () { autosize(); updateSend(); });
+function autosize() { var a = $('text'); a.style.height = 'auto'; a.style.height = Math.min(140, a.scrollHeight) + 'px'; }
+function updateSend() { $('sendBtn').disabled = !($('text').value.trim() && state.key && state.conn === 'on'); }
+
+/* ---------- rendering ---------- */
+var chain = Promise.resolve(), renderGen = 0, lastDay = '', lastSender = '';
+
+function renderStatus() {
+  var led = $('led'), s = $('statusText');
+  led.className = 'led' + (state.conn === 'on' ? ' on' : state.conn === 'connecting' ? ' wait' : '');
+  s.textContent = state.conn === 'on' ? t('online', { n: state.online || 1 })
+    : state.conn === 'connecting' ? t('connecting')
+    : state.conn === 'rejected' ? t('rejected') : t('offline');
+  $('text').disabled = !state.key;
+  updateSend();
+}
+
+function rerender() {
+  renderGen++;
+  var log = $('log'); log.textContent = ''; lastDay = ''; lastSender = '';
+  chain = Promise.resolve();
+  renderRequests();
+  if (!state.key) {
+    if (state.ready || !state.room) showWaiting();
+    renderStatus();
+    return;
+  }
+  if (state.ready && !state.events.some(function (e) { return e.type === 'msg'; })) { var h = el('div', 'sys', t('created')); h.id = 'emptyHint'; log.append(h); }
+  state.events.forEach(function (ev) {
+    if (ev.type === 'msg') appendMessage(ev, false);
+    else if (ev.type === 'grant') appendGrant(ev);
+  });
+  chain.then(function () { scrollDown(true); });
+  renderStatus();
+}
+
+function showWaiting() {
+  var log = $('log'), w = el('div', 'wait');
+  w.append(el('h3', null, t('waitTitle')), el('p', null, t('waitText')), el('span', 'code', me.fp));
+  log.append(w);
+}
+
+function nearBottom() { var l = $('log'); return l.scrollHeight - l.scrollTop - l.clientHeight < 120; }
+function scrollDown(force) { var l = $('log'); if (force || nearBottom()) l.scrollTop = l.scrollHeight; }
+
+function dayLabel(ts) {
+  var d = new Date(ts), now = new Date();
+  var a = new Date(d.getFullYear(), d.getMonth(), d.getDate()), b = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  var diff = Math.round((b - a) / 86400000);
+  if (diff === 0) return t('today');
+  if (diff === 1) return t('yesterday');
+  return d.toLocaleDateString(lang === 'fr' ? 'fr-CA' : 'en-CA', { weekday: 'short', day: 'numeric', month: 'short' });
+}
+function clock(ts) { return new Date(ts).toLocaleTimeString(lang === 'fr' ? 'fr-CA' : 'en-CA', { hour: '2-digit', minute: '2-digit' }); }
+
+function placeDay(ts) {
+  var lbl = dayLabel(ts);
+  if (lbl !== lastDay) { $('log').append(el('div', 'day', lbl)); lastDay = lbl; lastSender = ''; }
+}
+
+function appendMessage(ev, live) {
+  if (!state.key) return;
+  var gen = renderGen, key = state.key, roomId = state.room.id;
+  var wasNear = nearBottom();
+  chain = chain.then(function () {
+    return openMessage(key, roomId, ev).then(function (m) { return m; }, function () { return null; });
+  }).then(function (m) {
+    if (gen !== renderGen) return;
+    var hint = $('emptyHint'); if (hint) hint.remove();
+    placeDay(ev.ts);
+    var mine = m && m.f === me.fp;
+    var sender = m ? (m.f + '|' + m.n) : '?';
+    var box = el('div', 'msg' + (mine ? ' me' : '') + (m ? '' : ' bad') + (sender === lastSender ? ' cont' : ''));
+    if (!mine) box.append(el('div', 'who', m ? String(m.n || '?').slice(0, 40) : ''));
+    var b = el('div', 'bubble', m ? String(m.x || '') : t('unreadable'));
+    var tm = el('time', null, clock(ev.ts)); tm.dateTime = new Date(ev.ts).toISOString();
+    b.append(tm); box.append(b);
+    $('log').append(box);
+    lastSender = sender;
+    if (live) scrollDown(wasNear || mine);
+  });
+}
+
+function appendGrant(ev) {
+  if (!state.key) return;
+  var gen = renderGen;
+  chain = chain.then(function () {
+    if (gen !== renderGen) return;
+    var j = state.joins[ev.to];
+    placeDay(ev.ts);
+    $('log').append(el('div', 'sys', t('letIn', { by: ev.by, name: j ? j.name : '?' })));
+    lastSender = '';
+    scrollDown(false);
+  });
+}
+
+function dismissed() { return LS.get('dismissed', {}); }
+
+function renderRequests() {
+  var box = $('reqs'); box.textContent = '';
+  if (!state.key || !state.room) return;
+  var dis = dismissed();
+  Object.keys(state.joins).forEach(function (fp) {
+    var j = state.joins[fp];
+    if (fp === me.fp || state.granted[fp] || dis[state.room.id + '|' + fp]) return;
+    var card = el('div', 'req');
+    card.append(el('h4', null, t('reqTitle', { name: j.name })), el('p', null, t('reqText')));
+    var code = el('span', 'code sm', '…'); card.append(code);
+    // Recompute the code from the public key itself rather than trusting the label sent with it.
+    fingerprint(unb64(j.pub)).then(function (f) { code.textContent = f; });
+    var row = el('div', 'row');
+    var ok = el('button', 'key primary', t('approve'));
+    var no = el('button', 'key', t('ignore'));
+    ok.onclick = async function () {
+      ok.disabled = true;
+      try {
+        var wrapped = await wrapFor(j.pub, state.key);
+        var realFp = await fingerprint(unb64(j.pub));
+        state.ws.send(JSON.stringify({ type: 'grant', to: realFp, by: myName(), key: wrapped }));
+      } catch (e) { ok.disabled = false; }
+    };
+    no.onclick = function () { var d = dismissed(); d[state.room.id + '|' + fp] = 1; LS.set('dismissed', d); renderRequests(); };
+    row.append(no, ok); card.append(row);
+    box.append(card);
+  });
+}
+
+/* ---------- sheets ---------- */
+function openSheet(build) {
+  var s = $('sheet'); s.textContent = '';
+  build(s);
+  $('veil').hidden = false;
+}
+function closeSheet() { $('veil').hidden = true; }
+$('veil').addEventListener('click', function (e) { if (e.target === $('veil')) closeSheet(); });
+document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeSheet(); });
+
+function inviteSheet() {
+  var link = inviteLink(state.room);
+  openSheet(function (s) {
+    s.append(el('h3', null, t('invite')), el('p', null, t('inviteText')), el('div', 'linkbox', link));
+    var row = el('div', 'row');
+    var copy = el('button', 'key primary', t('copy'));
+    copy.onclick = function () {
+      (navigator.clipboard ? navigator.clipboard.writeText(link) : Promise.reject()).then(function () { toast(t('copied')); }, function () {});
+    };
+    row.append(copy);
+    if (navigator.share) {
+      var sh = el('button', 'key', t('share'));
+      sh.onclick = function () { navigator.share({ title: state.room.label, url: link }).catch(function () {}); };
+      row.append(sh);
+    }
+    var cl = el('button', 'key', t('close')); cl.onclick = closeSheet; row.append(cl);
+    s.append(row);
+  });
+}
+
+function codeSheet() {
+  openSheet(function (s) {
+    s.append(el('h3', null, t('codeTitle')), el('p', null, t('codeText')));
+    var c = el('div'); c.style.margin = '0 4px 20px'; c.append(el('span', 'code', me.fp)); s.append(c);
+    var row = el('div', 'row');
+    var rm = el('button', 'key', t('remove'));
+    rm.onclick = async function () {
+      var room = state.room;
+      if (!confirm(t('removeAsk', { label: room.label }))) return;
+      await kdel('room:' + room.id);
+      saveRooms(rooms().filter(function (x) { return x.id !== room.id; }));
+      closeSheet(); showHome();
+    };
+    var cl = el('button', 'key primary', t('close')); cl.onclick = closeSheet;
+    row.append(rm, cl); s.append(row);
+  });
+}
+
+/* ---------- start ---------- */
+async function start() {
+  applyLang();
+  $('myName').value = myName();
+  if (!window.isSecureContext || !crypto.subtle || !window.indexedDB) {
+    $('home').hidden = false; $('home').innerHTML = '';
+    $('home').append(el('p', 'note', t('noCrypto'))); return;
+  }
+  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
+  await loadDevice();
+
+  var m = location.hash.match(/^#join=([A-Za-z0-9_-]{16,64})\.([A-Za-z0-9_-]{16,128})\.(.*)$/);
+  if (location.hash.indexOf('#join=') === 0 && !m) toast(t('badInvite'));
+  history.replaceState(null, '', location.pathname + location.search);   // keep the token out of history
+  if (m) {
+    var label; try { label = decodeURIComponent(m[3]).slice(0, 40); } catch (e) { label = ''; }
+    var room = { id: m[1], t: m[2], label: label || t('defaultRoom') };
+    var known = rooms().filter(function (x) { return x.id === room.id; })[0];
+    addRoom(known || room);
+    if (!myName()) { showHome(); $('myName').focus(); toast(t('needName')); return; }
+    openRoom(known || room);
+    return;
+  }
+  showHome();
+}
+start();
+</script>
+</body>
+</html>
