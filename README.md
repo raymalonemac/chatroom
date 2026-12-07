@@ -9,7 +9,12 @@ A small end-to-end encrypted chat for family. One HTML page, plus a tiny relay o
 - **Device key:** each phone or computer makes its own RSA-OAEP 2048-bit key pair in the browser (Web Crypto). The private key is created non-extractable and kept in IndexedDB. Nothing can read it out, not even the page itself.
 - **Room key:** each room has one random AES-256-GCM key. Every message is encrypted with it, using a fresh 12-byte IV and the room ID as associated data.
 - **Getting in:** a newcomer opens the invite link and sends a join request that carries their public key. A member compares the newcomer's 16-digit code (a SHA-256 fingerprint of that public key) by phone or in person, then taps **Let in**. That wraps the room key with the newcomer's RSA public key.
+- **Files, photos and videos** are encrypted on the device with the room key (fresh IV, room ID + file ID as associated data), then uploaded to the relay. Up to 50 MB per file. Each room keeps up to 1 GB of files; past that, the oldest are dropped.
 - **The relay** only ever sees ciphertext, public keys and the display name in join requests. It keeps the last 1000 events per room so people who were offline can catch up.
+
+Photos show inline (tap for full screen). Videos and audio play after a tap. Other files show a card with an Open button. Links are clickable. Direct image or video links and YouTube links show a preview, which loads from that site, so that site can see the viewer's IP address.
+
+Enter sends, Shift+Enter adds a new line. You can also paste or drag files into a room.
 
 The invite link also holds a random token. The relay refuses connections without it, which keeps strangers and spam out. The token protects access only. Even someone holding a stolen link can't read anything until a member lets them in.
 

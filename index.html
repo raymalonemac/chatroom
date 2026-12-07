@@ -173,6 +173,42 @@
   .sheet .row { display: flex; gap: 12px; flex-wrap: wrap; }
   .sheet .row .key { flex: 1; min-width: 120px; }
 
+  .bubble a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
+  .msg.me .bubble a { color: #4b33b0; }
+  .att { margin: 2px -6px 6px; }
+  .att img, .att video { display: block; max-width: 100%; max-height: 360px; border-radius: 12px; background: var(--base-2); }
+  .att img { cursor: zoom-in; }
+  .att audio { display: block; width: 260px; max-width: 100%; }
+  .att .ph { width: 220px; max-width: 100%; height: 150px; border-radius: 12px; box-shadow: var(--inset-sm); display: grid; place-items: center; font: 500 11px var(--mono); color: var(--dim); letter-spacing: 0.06em; }
+  .fcard { display: flex; align-items: center; gap: 12px; min-width: 220px; max-width: 100%; padding: 10px 12px; border-radius: 14px; box-shadow: var(--inset-sm); }
+  .fcard .ico { width: 38px; height: 38px; flex: none; border-radius: 10px; display: grid; place-items: center; color: var(--accent); background: var(--base); box-shadow: var(--raised-sm); }
+  .fcard .ico svg { width: 18px; height: 18px; }
+  .fcard .meta { flex: 1; min-width: 0; }
+  .fcard .meta b { display: block; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fcard .meta small { font: 500 11px var(--mono); color: var(--dim); }
+  .fcard button { border: 0; background: var(--base); box-shadow: var(--raised-sm); border-radius: 10px; padding: 8px 11px; font: 600 12.5px var(--sans); color: var(--accent); cursor: pointer; }
+  .fcard button:active { box-shadow: var(--inset-sm); }
+  .prev { margin: 8px -6px 2px; }
+  .prev img, .prev video { display: block; max-width: 100%; max-height: 320px; border-radius: 12px; }
+  .prev iframe { display: block; width: 300px; max-width: 100%; aspect-ratio: 16 / 9; border: 0; border-radius: 12px; }
+
+  .pending { display: grid; gap: 8px; padding: 0 14px; }
+  .pending:not(:empty) { padding-bottom: 12px; }
+  .pend { justify-self: end; display: flex; align-items: center; gap: 10px; max-width: 82%; padding: 9px 14px; border-radius: 14px; background: var(--accent-soft); font: 500 12px var(--mono); color: var(--ink-2); }
+  .pend span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pend i { font-style: normal; color: var(--accent); flex: none; }
+  .pend.fail i { color: #b2453a; }
+
+  .attach { width: 50px; height: 50px; }
+  .attach:disabled { color: var(--lo); box-shadow: var(--inset-sm); cursor: default; }
+  .drop .screen { box-shadow: var(--inset), 0 0 0 2px rgba(106, 79, 214, 0.45); }
+
+  .viewer { position: fixed; inset: 0; z-index: 30; background: rgba(227, 230, 235, 0.96); display: flex; flex-direction: column; padding: calc(14px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom)); }
+  .viewer .vbar { display: flex; justify-content: flex-end; gap: 12px; padding-bottom: 12px; }
+  .viewer .vimg { flex: 1; min-height: 0; display: grid; place-items: center; }
+  .viewer a.key { text-decoration: none; color: var(--ink); }
+  .viewer img { max-width: 100%; max-height: 100%; border-radius: 14px; box-shadow: var(--raised); }
+
   .toast {
     position: fixed; left: 50%; bottom: calc(96px + env(safe-area-inset-bottom)); transform: translateX(-50%);
     background: var(--base); box-shadow: var(--raised-sm); border-radius: 14px; padding: 11px 16px;
@@ -243,9 +279,14 @@
     <div class="screen">
       <div class="reqs" id="reqs"></div>
       <div class="log" id="log" aria-live="polite"></div>
+      <div class="pending" id="pending"></div>
     </div>
 
     <div class="compose">
+      <button class="round attach" id="attachBtn" aria-label="Attach" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 11.5l-8.1 8.1a5 5 0 01-7.1-7.1l8.6-8.6a3.4 3.4 0 014.8 4.8l-8.5 8.5a1.7 1.7 0 01-2.4-2.4l7.8-7.8"/></svg>
+      </button>
+      <input type="file" id="fileInput" multiple hidden>
       <textarea class="field" id="text" rows="1" maxlength="4000"></textarea>
       <button class="round send" id="sendBtn" aria-label="Send" disabled>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5.5 11.5L12 5l6.5 6.5"/></svg>
@@ -283,7 +324,7 @@ var T = {
     roomName: 'Nom de la salle',
     defaultRoom: 'Famille',
     create: 'Créer la salle',
-    howItWorks: '<b>Comment ça marche.</b> Chaque appareil crée sa propre clé RSA-2048, qui ne quitte jamais l’appareil. Les messages sont chiffrés en AES-256 avant d’être envoyés : le relais ne voit que du texte illisible. Pour entrer, une personne ouvre le lien d’invitation, puis un membre l’accepte après avoir comparé son code.',
+    howItWorks: '<b>Comment ça marche.</b> Chaque appareil crée sa propre clé RSA-2048, qui ne quitte jamais l’appareil. Les messages, photos et fichiers sont chiffrés en AES-256 avant d’être envoyés : le relais ne voit que des données illisibles. Pour entrer, une personne ouvre le lien d’invitation, puis un membre l’accepte après avoir comparé son code.',
     homeHint: '<b>Sur iPhone,</b> ajoute la page à l’écran d’accueil (Partager → Sur l’écran d’accueil). Sinon Safari peut effacer tes clés après quelques jours sans visite.',
     myCode: 'Code de cet appareil :',
     needName: 'Entre ton nom d’abord.',
@@ -308,7 +349,11 @@ var T = {
     noCrypto: 'Ce navigateur ne peut pas faire le chiffrement nécessaire. Ouvre la page en HTTPS dans Safari, Chrome ou Firefox récent.',
     badInvite: 'Ce lien d’invitation est incomplet.',
     today: 'Aujourd’hui', yesterday: 'Hier',
-    you: 'Moi'
+    you: 'Moi',
+    tooBig: '« {name} » dépasse 50 Mo.',
+    sendFailed: 'Échec', sending: 'Envoi', encrypting: 'Chiffrement',
+    download: 'Ouvrir', play: 'Lire', loading: 'Déchiffrement…', gone: 'Fichier expiré',
+    save: 'Enregistrer'
   },
   en: {
     tag: 'End-to-end encrypted · RSA-2048 + AES-256',
@@ -319,7 +364,7 @@ var T = {
     roomName: 'Room name',
     defaultRoom: 'Family',
     create: 'Create room',
-    howItWorks: '<b>How it works.</b> Each device makes its own RSA-2048 key, which never leaves the device. Messages are encrypted with AES-256 before they are sent, so the relay only sees scrambled text. To get in, someone opens the invite link, then a member lets them in after comparing their code.',
+    howItWorks: '<b>How it works.</b> Each device makes its own RSA-2048 key, which never leaves the device. Messages, photos and files are encrypted with AES-256 before they are sent, so the relay only sees scrambled data. To get in, someone opens the invite link, then a member lets them in after comparing their code.',
     homeHint: '<b>On iPhone,</b> add this page to your Home Screen (Share → Add to Home Screen). Otherwise Safari may erase your keys after a few days without a visit.',
     myCode: 'This device’s code:',
     needName: 'Enter your name first.',
@@ -344,7 +389,11 @@ var T = {
     noCrypto: 'This browser can’t do the encryption this needs. Open the page over HTTPS in a recent Safari, Chrome or Firefox.',
     badInvite: 'This invite link is incomplete.',
     today: 'Today', yesterday: 'Yesterday',
-    you: 'Me'
+    you: 'Me',
+    tooBig: '“{name}” is over 50 MB.',
+    sendFailed: 'Failed', sending: 'Sending', encrypting: 'Encrypting',
+    download: 'Open', play: 'Play', loading: 'Decrypting…', gone: 'File expired',
+    save: 'Save'
   }
 };
 
@@ -626,11 +675,15 @@ function send() {
 }
 $('sendBtn').onclick = send;
 $('text').addEventListener('keydown', function (e) {
-  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !('ontouchstart' in window)) { e.preventDefault(); send(); }
+  // Enter sends, Shift+Enter makes a new line.
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
 });
 $('text').addEventListener('input', function () { autosize(); updateSend(); });
 function autosize() { var a = $('text'); a.style.height = 'auto'; a.style.height = Math.min(140, a.scrollHeight) + 'px'; }
-function updateSend() { $('sendBtn').disabled = !($('text').value.trim() && state.key && state.conn === 'on'); }
+function updateSend() {
+  $('sendBtn').disabled = !($('text').value.trim() && state.key && state.conn === 'on');
+  $('attachBtn').disabled = !(state.key && state.conn === 'on');
+}
 
 /* ---------- rendering ---------- */
 var chain = Promise.resolve(), renderGen = 0, lastDay = '', lastSender = '';
@@ -702,7 +755,12 @@ function appendMessage(ev, live) {
     var sender = m ? (m.f + '|' + m.n) : '?';
     var box = el('div', 'msg' + (mine ? ' me' : '') + (m ? '' : ' bad') + (sender === lastSender ? ' cont' : ''));
     if (!mine) box.append(el('div', 'who', m ? String(m.n || '?').slice(0, 40) : ''));
-    var b = el('div', 'bubble', m ? String(m.x || '') : t('unreadable'));
+    var b = el('div', 'bubble');
+    if (!m) b.textContent = t('unreadable');
+    else {
+      if (m.a && typeof m.a === 'object') b.append(attachmentView(m.a, key, roomId, wasNear));
+      if (m.x) { var txt = el('div'); var urls = linkify(txt, String(m.x)); b.append(txt); urlPreviews(b, urls); }
+    }
     var tm = el('time', null, clock(ev.ts)); tm.dateTime = new Date(ev.ts).toISOString();
     b.append(tm); box.append(b);
     $('log').append(box);
@@ -752,6 +810,208 @@ function renderRequests() {
     no.onclick = function () { var d = dismissed(); d[state.room.id + '|' + fp] = 1; LS.set('dismissed', d); renderRequests(); };
     row.append(no, ok); card.append(row);
     box.append(card);
+  });
+}
+
+/* ---------- files ---------- */
+var FILE_URL = RELAY.replace(/^ws/, 'http').replace(/\/ws$/, '/file');
+var MAX_FILE = 50 * 1024 * 1024;
+var plain = {};   // file id -> Promise of a local object URL (decrypted, or the sender's original)
+
+function fileAddr(room, id) {
+  return FILE_URL + '?room=' + encodeURIComponent(room.id) + '&t=' + encodeURIComponent(room.t) + '&id=' + id;
+}
+function prettySize(n) {
+  return n < 1024 ? n + ' o' : n < 1048576 ? (n / 1024).toFixed(0) + ' Ko' : (n / 1048576).toFixed(1) + ' Mo';
+}
+function sizeLabel(n) { var s = prettySize(n); return lang === 'fr' ? s : s.replace(' o', ' B').replace('Ko', 'KB').replace('Mo', 'MB'); }
+
+async function sendFiles(list) {
+  list = Array.prototype.slice.call(list || []);
+  for (var i = 0; i < list.length; i++) await sendFile(list[i]);
+}
+
+async function sendFile(file) {
+  if (!state.key || !state.ws || state.ws.readyState !== 1 || !file.size) return;
+  if (file.size > MAX_FILE) { toast(t('tooBig', { name: file.name })); return; }
+  var room = state.room, key = state.key, id = rand(16);
+  var row = el('div', 'pend'), label = el('span', null, file.name || 'file'), pct = el('i', null, t('encrypting'));
+  row.append(label, pct); $('pending').append(row); scrollDown(true);
+  try {
+    var iv = crypto.getRandomValues(new Uint8Array(12));
+    var ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv, additionalData: enc.encode(room.id + '/' + id) }, key, await file.arrayBuffer());
+    await putFile(room, id, ct, function (p) { pct.textContent = t('sending') + ' ' + Math.round(p * 100) + ' %'; });
+    var meta = { id: id, name: String(file.name || 'file').slice(0, 120), type: String(file.type || '').slice(0, 80), size: file.size, iv: b64(iv) };
+    var msg = await sealMessage(key, room.id, { n: myName(), f: me.fp, x: '', a: meta });
+    plain[id] = Promise.resolve(URL.createObjectURL(file));   // no need to download our own file
+    if (!state.ws || state.ws.readyState !== 1 || state.room !== room) throw new Error('offline');
+    state.ws.send(JSON.stringify(msg));
+    row.remove();
+  } catch (e) {
+    row.classList.add('fail'); pct.textContent = t('sendFailed');
+    setTimeout(function () { row.remove(); }, 5000);
+  }
+}
+
+function putFile(room, id, body, progress) {
+  return new Promise(function (res, rej) {
+    var x = new XMLHttpRequest();
+    x.open('PUT', fileAddr(room, id));
+    x.setRequestHeader('Content-Type', 'application/octet-stream');
+    x.upload.onprogress = function (e) { if (e.lengthComputable) progress(e.loaded / e.total); };
+    x.onload = function () { x.status === 200 ? res() : rej(new Error('HTTP ' + x.status)); };
+    x.onerror = x.onabort = function () { rej(new Error('network')); };
+    x.send(body);
+  });
+}
+
+function fetchPlain(a, key, roomId) {
+  if (!plain[a.id]) {
+    var room = state.room;
+    plain[a.id] = fetch(fileAddr(room, a.id)).then(function (r) {
+      if (!r.ok) throw new Error(r.status === 404 ? 'gone' : 'HTTP ' + r.status);
+      return r.arrayBuffer();
+    }).then(function (ct) {
+      return crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(a.iv), additionalData: enc.encode(roomId + '/' + a.id) }, key, ct);
+    }).then(function (pt) {
+      return URL.createObjectURL(new Blob([pt], { type: a.type || 'application/octet-stream' }));
+    });
+    plain[a.id].catch(function () { delete plain[a.id]; });
+  }
+  return plain[a.id];
+}
+
+var ICON_FILE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5"/></svg>';
+var ICON_PLAY = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l10.5-6.5z"/></svg>';
+
+function attachmentView(a, key, roomId, wasNear) {
+  var box = el('div', 'att');
+  if (!/^[A-Za-z0-9_-]{16,64}$/.test(String(a.id)) || typeof a.iv !== 'string') { box.textContent = t('unreadable'); return box; }
+  var kind = /^image\//.test(a.type) ? 'img' : /^video\//.test(a.type) ? 'vid' : /^audio\//.test(a.type) ? 'aud' : 'file';
+
+  function card(icon, action, onAct) {
+    var c = el('div', 'fcard'), ic = el('div', 'ico'); ic.innerHTML = icon;
+    var meta = el('div', 'meta'); meta.append(el('b', null, a.name || 'file'), el('small', null, sizeLabel(a.size || 0)));
+    var btn = el('button', null, action);
+    btn.onclick = function () {
+      btn.disabled = true; btn.textContent = t('loading');
+      fetchPlain(a, key, roomId).then(function (url) { onAct(url, c); }, function (e) {
+        btn.textContent = e && e.message === 'gone' ? t('gone') : t('sendFailed');
+      });
+    };
+    c.append(ic, meta, btn);
+    return c;
+  }
+  function saveAs(url) {
+    var l = document.createElement('a'); l.href = url; l.download = a.name || 'file';
+    document.body.append(l); l.click(); l.remove();
+  }
+  function fileCard() { return card(ICON_FILE, t('download'), function (url, c) { saveAs(url); c.querySelector('button').textContent = t('download'); c.querySelector('button').disabled = false; }); }
+
+  if (kind === 'img' && a.size <= 20 * 1024 * 1024) {
+    var ph = el('div', 'ph', t('loading')); box.append(ph);
+    fetchPlain(a, key, roomId).then(function (url) {
+      var img = el('img'); img.alt = a.name || '';
+      img.onload = function () { ph.replaceWith(img); if (wasNear) scrollDown(true); };
+      img.onerror = function () { ph.replaceWith(fileCard()); };   // e.g. HEIC in a browser that can't show it
+      img.onclick = function () { viewer(url, a.name); };
+      img.src = url;
+    }, function (e) { ph.textContent = e && e.message === 'gone' ? t('gone') : t('unreadable'); });
+  } else if (kind === 'vid' || kind === 'aud') {
+    box.append(card(ICON_PLAY, t('play'), function (url, c) {
+      var v = el(kind === 'vid' ? 'video' : 'audio'); v.controls = true; v.src = url;
+      v.setAttribute('playsinline', ''); v.preload = 'metadata';
+      v.onerror = function () { v.replaceWith(fileCard()); };
+      c.replaceWith(v); v.play && v.play().catch(function () {});
+    }));
+  } else {
+    box.append(fileCard());
+  }
+  return box;
+}
+
+function viewer(url, name) {
+  var v = el('div', 'viewer'), bar = el('div', 'vbar'), wrap = el('div', 'vimg'), img = el('img');
+  img.src = url; img.alt = name || '';
+  var save = el('a', 'key', t('save')); save.href = url; save.download = name || 'photo';
+  var close = el('button', 'key primary', t('close'));
+  function done() { v.remove(); document.removeEventListener('keydown', esc); }
+  function esc(e) { if (e.key === 'Escape') done(); }
+  close.onclick = done; wrap.onclick = done;
+  document.addEventListener('keydown', esc);
+  bar.append(save, close); wrap.append(img); v.append(bar, wrap);
+  document.body.append(v);
+}
+
+$('attachBtn').onclick = function () { $('fileInput').click(); };
+$('fileInput').onchange = function () { var f = this.files; sendFiles(f).then(function () { $('fileInput').value = ''; }); };
+$('text').addEventListener('paste', function (e) {
+  var f = e.clipboardData && e.clipboardData.files;
+  if (f && f.length && state.key) { e.preventDefault(); sendFiles(f); }
+});
+function hasFiles(e) { return e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') >= 0; }
+document.addEventListener('dragover', function (e) {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  $('room').classList.toggle('drop', !!(state.room && state.key));
+});
+document.addEventListener('dragleave', function (e) { if (!e.relatedTarget) $('room').classList.remove('drop'); });
+document.addEventListener('drop', function (e) {
+  if (!hasFiles(e)) return;
+  e.preventDefault(); $('room').classList.remove('drop');
+  if (state.room && state.key) sendFiles(e.dataTransfer.files);
+});
+
+/* ---------- links ---------- */
+var URL_RE = /\bhttps?:\/\/[^\s<>"']+/gi;
+function linkify(parent, text) {
+  var last = 0, urls = [], m;
+  URL_RE.lastIndex = 0;
+  while ((m = URL_RE.exec(text))) {
+    var u = m[0].replace(/[.,!?;:)\]}»]+$/, '');
+    var ok; try { ok = /^https?:$/.test(new URL(u).protocol); } catch (e) { ok = false; }
+    if (!ok) continue;
+    parent.append(document.createTextNode(text.slice(last, m.index)));
+    var a = el('a', null, u); a.href = u; a.target = '_blank'; a.rel = 'noopener noreferrer';
+    parent.append(a);
+    last = m.index + u.length;
+    urls.push(u);
+    URL_RE.lastIndex = last;
+  }
+  parent.append(document.createTextNode(text.slice(last)));
+  return urls;
+}
+
+function youtubeId(p) {
+  var h = p.hostname.replace(/^(www|m)\./, ''), id = '';
+  if (h === 'youtu.be') id = p.pathname.slice(1);
+  else if (h === 'youtube.com' || h === 'music.youtube.com') {
+    id = p.searchParams.get('v') || (p.pathname.match(/^\/(shorts|embed|live)\/([^/?]+)/) || [])[2] || '';
+  }
+  return /^[\w-]{11}$/.test(id) ? id : '';
+}
+
+function urlPreviews(bubble, urls) {
+  urls.slice(0, 3).forEach(function (u) {
+    var p = new URL(u), path = p.pathname.toLowerCase(), box = el('div', 'prev'), yt = youtubeId(p);
+    if (yt) {
+      var f = el('iframe');
+      f.src = 'https://www.youtube-nocookie.com/embed/' + yt;
+      f.allow = 'encrypted-media; picture-in-picture; fullscreen';
+      f.allowFullscreen = true; f.loading = 'lazy'; f.referrerPolicy = 'strict-origin-when-cross-origin';
+      f.title = 'YouTube';
+      box.append(f);
+    } else if (/\.(jpe?g|png|gif|webp|avif)$/.test(path)) {
+      var img = el('img'); img.loading = 'lazy'; img.referrerPolicy = 'no-referrer'; img.alt = '';
+      img.onerror = function () { box.remove(); };
+      img.onclick = function () { window.open(u, '_blank', 'noopener'); };
+      img.src = u; box.append(img);
+    } else if (/\.(mp4|webm|m4v|mov)$/.test(path)) {
+      var v = el('video'); v.controls = true; v.preload = 'metadata'; v.setAttribute('playsinline', '');
+      v.onerror = function () { box.remove(); };
+      v.src = u; box.append(v);
+    } else return;
+    bubble.append(box);
   });
 }
 

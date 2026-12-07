@@ -1,6 +1,7 @@
 // Chatroom relay: Cloudflare Worker + one Durable Object per room.
 // It only ever sees ciphertext, public keys and display names in join requests.
-// It stores the last KEEP events per room so people who were offline can catch up.
+// It stores the last KEEP events per room so people who were offline can catch up,
+// and encrypted files (up to MAX_FILE each, FILE_CAP per room, oldest dropped first).
 
 import { DurableObject } from "cloudflare:workers";
 
@@ -16,11 +17,25 @@ const CHUNK = 50;              // events per history frame
 const ID_RE = /^[A-Za-z0-9_-]{16,64}$/;
 const TOKEN_RE = /^[A-Za-z0-9_-]{16,128}$/;
 const B64_RE = /^[A-Za-z0-9+/=_-]+$/;
+const MAX_FILE = 50 * 1024 * 1024;        // bytes per encrypted file
+const FILE_CAP = 1024 * 1024 * 1024;      // bytes of files kept per room; oldest go first
+const PIECE = 1024 * 1024;                // SQLite rows stay well under the 2 MB limit
+
+function cors(origin) {
+  return {
+    "Access-Control-Allow-Origin": origin,
+    "Access-Control-Allow-Methods": "GET, PUT, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type",
+    "Access-Control-Max-Age": "86400",
+    "Vary": "Origin",
+  };
+}
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === "/") return new Response("chatroom relay ok\n");
+    if (url.pathname === "/file") return fileRoute(request, env, url);
     if (url.pathname !== "/ws") return new Response("not found\n", { status: 404 });
     if (request.headers.get("Upgrade") !== "websocket") {
       return new Response("expected websocket\n", { status: 426 });
@@ -37,6 +52,24 @@ export default {
     return stub.fetch(request);
   },
 };
+
+async function fileRoute(request, env, url) {
+  const origin = request.headers.get("Origin") || "";
+  if (!ALLOWED_ORIGINS.includes(origin)) return new Response("forbidden\n", { status: 403 });
+  const h = cors(origin);
+  if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: h });
+  if (request.method !== "GET" && request.method !== "PUT") return new Response("method\n", { status: 405, headers: h });
+  const room = url.searchParams.get("room") || "";
+  const token = url.searchParams.get("t") || "";
+  const id = url.searchParams.get("id") || "";
+  if (!ID_RE.test(room) || !TOKEN_RE.test(token) || !ID_RE.test(id)) {
+    return new Response("bad request\n", { status: 400, headers: h });
+  }
+  const res = await env.ROOMS.get(env.ROOMS.idFromName(room)).fetch(request);
+  const out = new Response(res.body, res);
+  for (const [k, v] of Object.entries(h)) out.headers.set(k, v);
+  return out;
+}
 
 async function sha256hex(text) {
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
@@ -71,7 +104,9 @@ export class ChatRoom extends DurableObject {
     this.sql = ctx.storage.sql;
     this.sql.exec(
       "CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);" +
-      "CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, data TEXT NOT NULL);"
+      "CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, data TEXT NOT NULL);" +
+      "CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, ts INTEGER NOT NULL, size INTEGER NOT NULL, pieces INTEGER NOT NULL);" +
+      "CREATE TABLE IF NOT EXISTS pieces (fid TEXT NOT NULL, n INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (fid, n));"
     );
     // Keep-alive pings are answered without waking the object.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
@@ -81,12 +116,15 @@ export class ChatRoom extends DurableObject {
     const url = new URL(request.url);
     const hash = await sha256hex(url.searchParams.get("t") || "");
     const row = this.sql.exec("SELECT v FROM meta WHERE k = 'token'").toArray()[0];
-    if (!row) {
-      // First visit creates the room and locks it to this invite token.
-      this.sql.exec("INSERT INTO meta (k, v) VALUES ('token', ?)", hash);
-    } else if (row.v !== hash) {
-      return new Response("bad invite\n", { status: 403 });
+    if (row && row.v !== hash) return new Response("bad invite\n", { status: 403 });
+    if (url.pathname === "/file") {
+      if (!row) return new Response("no room\n", { status: 404 });   // files only for rooms that exist
+      return request.method === "PUT" ? this.putFile(request, url.searchParams.get("id"))
+                                      : this.getFile(url.searchParams.get("id"));
     }
+    if (request.headers.get("Upgrade") !== "websocket") return new Response("expected websocket\n", { status: 426 });
+    // First visit creates the room and locks it to this invite token.
+    if (!row) this.sql.exec("INSERT INTO meta (k, v) VALUES ('token', ?)", hash);
 
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
@@ -102,6 +140,81 @@ export class ChatRoom extends DurableObject {
     server.send(JSON.stringify({ type: "ready" }));
     this.presence();
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  // Files arrive already encrypted. They are stored in 1 MB pieces and streamed back.
+  async putFile(request, id) {
+    if (Number(request.headers.get("Content-Length") || 0) > MAX_FILE) return new Response("too big\n", { status: 413 });
+    if (this.sql.exec("SELECT 1 FROM files WHERE id = ?", id).toArray().length) return new Response("exists\n", { status: 409 });
+    if (!request.body) return new Response("empty\n", { status: 400 });
+    const drop = () => this.sql.exec("DELETE FROM pieces WHERE fid = ?", id);
+    drop();
+    let n = 0, size = 0, parts = [], have = 0;
+    // Writes exactly `len` bytes from the front of the buffered parts as one piece.
+    const flush = (len) => {
+      const buf = new Uint8Array(len);
+      let o = 0;
+      while (o < len) {
+        const p = parts[0], take = Math.min(p.byteLength, len - o);
+        buf.set(p.subarray(0, take), o); o += take;
+        if (take === p.byteLength) parts.shift(); else parts[0] = p.subarray(take);
+      }
+      have -= len;
+      this.sql.exec("INSERT INTO pieces (fid, n, data) VALUES (?, ?, ?)", id, n++, buf.buffer);
+    };
+    try {
+      const reader = request.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > MAX_FILE) { drop(); return new Response("too big\n", { status: 413 }); }
+        parts.push(value); have += value.byteLength;
+        while (have >= PIECE) flush(PIECE);
+      }
+      if (have) flush(have);
+    } catch (e) {
+      drop();
+      return new Response("upload failed\n", { status: 400 });
+    }
+    if (!size) { drop(); return new Response("empty\n", { status: 400 }); }
+    this.sql.exec("INSERT INTO files (id, ts, size, pieces) VALUES (?, ?, ?, ?)", id, Date.now(), size, n);
+    this.evictFiles();
+    return Response.json({ id, size });
+  }
+
+  getFile(id) {
+    const f = this.sql.exec("SELECT size, pieces FROM files WHERE id = ?", id).toArray()[0];
+    if (!f) return new Response("gone\n", { status: 404 });
+    const sql = this.sql;
+    let n = 0;
+    const body = new ReadableStream({
+      pull(c) {
+        if (n >= f.pieces) { c.close(); return; }
+        const r = sql.exec("SELECT data FROM pieces WHERE fid = ? AND n = ?", id, n++).toArray()[0];
+        if (!r) { c.error(new Error("missing piece")); return; }
+        c.enqueue(new Uint8Array(r.data));
+      },
+    });
+    return new Response(body, {
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "Content-Length": String(f.size),
+        // Ciphertext never changes, so the browser can keep it.
+        "Cache-Control": "private, max-age=31536000, immutable",
+      },
+    });
+  }
+
+  evictFiles() {
+    let total = this.sql.exec("SELECT COALESCE(SUM(size), 0) AS s FROM files").one().s;
+    if (total <= FILE_CAP) return;
+    for (const f of this.sql.exec("SELECT id, size FROM files ORDER BY ts ASC").toArray()) {
+      if (total <= FILE_CAP) break;
+      this.sql.exec("DELETE FROM pieces WHERE fid = ?", f.id);
+      this.sql.exec("DELETE FROM files WHERE id = ?", f.id);
+      total -= f.size;
+    }
   }
 
   async webSocketMessage(ws, message) {
