@@ -62,6 +62,7 @@
   .key:focus-visible, .round:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
   .key.primary { color: var(--accent); }
   .key.wide { width: 100%; padding: 15px 16px; }
+  .key.danger { color: #b2453a; }
   .key:disabled { color: var(--dim); box-shadow: var(--inset-sm); cursor: default; }
 
   .round {
@@ -354,6 +355,11 @@ var T = {
     you: 'Moi',
     tooBig: '« {name} » dépasse 50 Mo.',
     expiredNote: 'Les fichiers sont effacés du relais après 3 jours.',
+    clearRoom: 'Vider la salle',
+    clearAsk: 'Effacer tous les messages, photos et fichiers de « {label} » pour tout le monde ? C’est irréversible.',
+    cleared: '{by} a vidé la salle',
+    clearDenied: 'Le relais a refusé de vider la salle.',
+    roomTools: 'Pour toute la salle',
     sendFailed: 'Échec', sending: 'Envoi', encrypting: 'Chiffrement',
     download: 'Ouvrir', play: 'Lire', loading: 'Déchiffrement…', gone: 'Expiré',
     save: 'Enregistrer'
@@ -395,6 +401,11 @@ var T = {
     you: 'Me',
     tooBig: '“{name}” is over 50 MB.',
     expiredNote: 'Files are deleted from the relay after 3 days.',
+    clearRoom: 'Clear room',
+    clearAsk: 'Delete every message, photo and file in “{label}” for everyone? This can’t be undone.',
+    cleared: '{by} cleared the room',
+    clearDenied: 'The relay refused to clear the room.',
+    roomTools: 'For the whole room',
     sendFailed: 'Failed', sending: 'Sending', encrypting: 'Encrypting',
     download: 'Open', play: 'Play', loading: 'Decrypting…', gone: 'Expired',
     save: 'Save'
@@ -520,7 +531,7 @@ function inviteLink(room) {
 /* ---------- state ---------- */
 var state = {
   room: null, key: null, ws: null, retry: 0, timer: null, ping: null,
-  events: [], joins: {}, granted: {}, ready: false, online: 0, conn: 'connecting'
+  events: [], joins: {}, granted: {}, ready: false, online: 0, conn: 'connecting', auth: true
 };
 
 function resetRoomState() {
@@ -593,7 +604,9 @@ function connect() {
     gotData = true;
     var m; try { m = JSON.parse(e.data); } catch (err) { return; }
     if (m.type === 'history') { state.events = state.events.concat(m.events || []); }
-    else if (m.type === 'ready') { onReady(); }
+    else if (m.type === 'ready') { state.auth = !!m.auth; onReady(); }
+    else if (m.type === 'cleared') { onCleared(m.event); }
+    else if (m.type === 'error' && m.code === 'clear-denied') { toast(t('clearDenied')); }
     else if (m.type === 'event') { onEvent(m.event); }
     else if (m.type === 'presence') { state.online = m.n; renderStatus(); }
   };
@@ -633,6 +646,39 @@ async function onReady() {
   if (!state.key) await tryUnwrap();
   rerender();
   renderStatus();
+  if (!state.key) askToJoin(); else registerAuth();
+}
+
+/* ---------- clearing the room ----------
+   Only devices holding the room key can derive this secret. The first member to connect
+   registers its hash with the relay; clearing later must present the secret itself. */
+async function clearSecret(key) {
+  var raw = new Uint8Array(await crypto.subtle.exportKey('raw', key));
+  var tag = enc.encode('chatroom-clear-v1'), buf = new Uint8Array(tag.length + raw.length);
+  buf.set(tag); buf.set(raw, tag.length);
+  return hex(await crypto.subtle.digest('SHA-256', buf));
+}
+function hex(buf) { return Array.prototype.map.call(new Uint8Array(buf), function (b) { return b.toString(16).padStart(2, '0'); }).join(''); }
+
+async function registerAuth() {
+  if (state.auth || !state.key || !state.ws || state.ws.readyState !== 1) return;
+  state.auth = true;
+  var h = hex(await crypto.subtle.digest('SHA-256', enc.encode(await clearSecret(state.key))));
+  state.ws.send(JSON.stringify({ type: 'auth', h: h }));
+}
+
+async function clearRoom() {
+  if (!state.key || !state.ws || state.ws.readyState !== 1) return;
+  if (!confirm(t('clearAsk', { label: state.room.label }))) return;
+  state.ws.send(JSON.stringify({ type: 'clear', by: myName(), proof: await clearSecret(state.key) }));
+}
+
+function onCleared(ev) {
+  Object.keys(plain).forEach(function (id) { plain[id].then(function (u) { URL.revokeObjectURL(u); }, function () {}); delete plain[id]; });
+  $('pending').textContent = '';
+  state.events = [ev]; state.joins = {}; state.granted = {};
+  closeSheet();
+  rerender();
   if (!state.key) askToJoin();
 }
 
@@ -661,7 +707,7 @@ async function onEvent(ev) {
   state.events.push(ev);
   indexEvent(ev);
   if (ev.type === 'grant' && ev.to === me.fp && !state.key) {
-    if (await tryUnwrap()) { rerender(); return; }
+    if (await tryUnwrap()) { rerender(); registerAuth(); return; }
   }
   if (ev.type === 'msg') appendMessage(ev, true);
   else if (ev.type === 'grant') { appendGrant(ev); renderRequests(); }
@@ -716,6 +762,7 @@ function rerender() {
   state.events.forEach(function (ev) {
     if (ev.type === 'msg') appendMessage(ev, false);
     else if (ev.type === 'grant') appendGrant(ev);
+    else if (ev.type === 'clear') appendSys(ev, t('cleared', { by: ev.by }));
   });
   chain.then(function () { scrollDown(true); });
   renderStatus();
@@ -783,6 +830,16 @@ function appendGrant(ev) {
     $('log').append(el('div', 'sys', t('letIn', { by: ev.by, name: j ? j.name : '?' })));
     lastSender = '';
     scrollDown(false);
+  });
+}
+
+function appendSys(ev, text) {
+  var gen = renderGen;
+  chain = chain.then(function () {
+    if (gen !== renderGen) return;
+    placeDay(ev.ts);
+    $('log').append(el('div', 'sys', text));
+    lastSender = '';
   });
 }
 
@@ -1063,6 +1120,13 @@ function codeSheet() {
   openSheet(function (s) {
     s.append(el('h3', null, t('codeTitle')), el('p', null, t('codeText')));
     var c = el('div'); c.style.margin = '0 4px 20px'; c.append(el('span', 'code', me.fp)); s.append(c);
+    if (state.key) {
+      s.append(el('p', null, t('roomTools')));
+      var crow = el('div', 'row'); crow.style.marginBottom = '22px';
+      var clr = el('button', 'key danger', t('clearRoom'));
+      clr.onclick = clearRoom;
+      crow.append(clr); s.append(crow);
+    }
     var row = el('div', 'row');
     var rm = el('button', 'key', t('remove'));
     rm.onclick = async function () {

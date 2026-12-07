@@ -18,6 +18,12 @@ Enter sends, Shift+Enter adds a new line. You can also paste or drag files into 
 
 The invite link also holds a random token. The relay refuses connections without it, which keeps strangers and spam out. The token protects access only. Even someone holding a stolen link can't read anything until a member lets them in.
 
+## Clearing a room
+
+Any member can tap the lock button, then **Clear room**. It deletes every message, photo and file in the room from the relay, for everyone, and leaves a line saying who cleared it. Only devices that were let in see the button.
+
+The relay can't read the room key, so it checks a secret derived from it instead: the first member to connect registers a hash of that secret, and clearing must present the secret itself. Someone who has only the invite link can't clear the room.
+
 ## Limits (on purpose, for now)
 
 - Removing someone doesn't change the room key. To shut someone out, make a new room.

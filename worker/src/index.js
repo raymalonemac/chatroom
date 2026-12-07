@@ -91,6 +91,12 @@ function clean(m) {
     case "join":
       if (!str(m.name, 40) || !str(m.fp, 64) || !str(m.pub, 1024) || !B64_RE.test(m.pub)) return null;
       return { type: "join", name: m.name, fp: m.fp, pub: m.pub };
+    case "auth":   // hash of a secret only key holders can derive; set once per room
+      if (!str(m.h, 64) || !/^[0-9a-f]{64}$/.test(m.h)) return null;
+      return { type: "auth", h: m.h };
+    case "clear":  // proof is that secret; checked, never stored
+      if (!str(m.proof, 64) || !/^[0-9a-f]{64}$/.test(m.proof) || !str(m.by, 40)) return null;
+      return { type: "clear", by: m.by, proof: m.proof };
     case "grant":
       if (!str(m.to, 64) || !str(m.by, 40) || !str(m.key, 1024) || !B64_RE.test(m.key)) return null;
       return { type: "grant", to: m.to, by: m.by, key: m.key };
@@ -138,7 +144,8 @@ export class ChatRoom extends DurableObject {
     for (let i = 0; i < events.length; i += CHUNK) {
       server.send(JSON.stringify({ type: "history", events: events.slice(i, i + CHUNK) }));
     }
-    server.send(JSON.stringify({ type: "ready" }));
+    const auth = this.sql.exec("SELECT 1 FROM meta WHERE k = 'auth'").toArray().length > 0;
+    server.send(JSON.stringify({ type: "ready", auth }));
     this.presence();
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -242,6 +249,35 @@ export class ChatRoom extends DurableObject {
     try { m = clean(JSON.parse(message)); } catch { return; }
     if (!m) return;
 
+    if (m.type === "auth") {
+      this.sql.exec("INSERT OR IGNORE INTO meta (k, v) VALUES ('auth', ?)", m.h);
+      return;
+    }
+    if (m.type === "clear") return this.clearRoom(ws, m);
+    this.store(m);
+  }
+
+  // Wipes every message and file, for everyone. Only members holding the room key can do it.
+  async clearRoom(ws, m) {
+    const row = this.sql.exec("SELECT v FROM meta WHERE k = 'auth'").toArray()[0];
+    if (!row || row.v !== (await sha256hex(m.proof))) {
+      try { ws.send(JSON.stringify({ type: "error", code: "clear-denied" })); } catch {}
+      return;
+    }
+    this.sql.exec("DELETE FROM events");
+    this.sql.exec("DELETE FROM pieces");
+    this.sql.exec("DELETE FROM files");
+    await this.ctx.storage.deleteAlarm();
+    const ts = Date.now();
+    const ev = { type: "clear", by: m.by };
+    const id = this.sql.exec("INSERT INTO events (ts, data) VALUES (?, ?) RETURNING id", ts, JSON.stringify(ev)).one().id;
+    const out = JSON.stringify({ type: "cleared", event: { id, ts, ...ev } });
+    for (const s of this.ctx.getWebSockets()) {
+      try { s.send(out); } catch {}
+    }
+  }
+
+  store(m) {
     const ts = Date.now();
     const data = JSON.stringify(m);
     const id = this.sql.exec("INSERT INTO events (ts, data) VALUES (?, ?) RETURNING id", ts, data).one().id;
