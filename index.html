@@ -162,12 +162,14 @@
   .send:disabled { color: var(--lo); box-shadow: var(--inset-sm); cursor: default; }
 
   /* ---------- sheet ---------- */
-  .veil { position: fixed; inset: 0; background: rgba(38, 42, 49, 0.22); display: grid; place-items: end center; z-index: 10; padding: 16px; }
-  .sheet {
-    width: 100%; max-width: 520px; background: var(--base); border-radius: 26px; box-shadow: var(--raised);
-    padding: 22px 20px calc(20px + env(safe-area-inset-bottom));
+  /* Full-screen modal: covers the whole page, content centered. Used instead of browser pop-ups. */
+  .veil {
+    position: fixed; inset: 0; z-index: 10; background: var(--base); overflow-y: auto;
+    display: grid; place-items: center;
+    padding: calc(20px + env(safe-area-inset-top)) 20px calc(20px + env(safe-area-inset-bottom));
   }
-  @media (min-width: 640px) { .veil { place-items: center; } }
+  .sheet { width: 100%; max-width: 520px; background: var(--base); border-radius: 26px; box-shadow: var(--raised); padding: 26px 22px 22px; }
+  .sheet.warn h3 { color: #b2453a; }
   .sheet h3 { margin: 0 4px 10px; font-size: 18px; }
   .sheet p { margin: 0 4px 16px; color: var(--ink-2); font-size: 14.5px; line-height: 1.5; }
   .sheet .linkbox { font: 500 12.5px/1.45 var(--mono); word-break: break-all; padding: 12px 14px; border-radius: 14px; box-shadow: var(--inset); margin-bottom: 16px; user-select: all; -webkit-user-select: all; }
@@ -356,6 +358,7 @@ var T = {
     tooBig: '« {name} » dépasse 50 Mo.',
     expiredNote: 'Les fichiers sont effacés du relais après 3 jours.',
     clearRoom: 'Vider la salle',
+    cancel: 'Annuler', removeShort: 'Retirer',
     clearAsk: 'Effacer tous les messages, photos et fichiers de « {label} » pour tout le monde ? C’est irréversible.',
     cleared: '{by} a vidé la salle',
     clearDenied: 'Le relais a refusé de vider la salle.',
@@ -402,6 +405,7 @@ var T = {
     tooBig: '“{name}” is over 50 MB.',
     expiredNote: 'Files are deleted from the relay after 3 days.',
     clearRoom: 'Clear room',
+    cancel: 'Cancel', removeShort: 'Remove',
     clearAsk: 'Delete every message, photo and file in “{label}” for everyone? This can’t be undone.',
     cleared: '{by} cleared the room',
     clearDenied: 'The relay refused to clear the room.',
@@ -669,7 +673,8 @@ async function registerAuth() {
 
 async function clearRoom() {
   if (!state.key || !state.ws || state.ws.readyState !== 1) return;
-  if (!confirm(t('clearAsk', { label: state.room.label }))) return;
+  if (!(await ask(t('clearRoom'), t('clearAsk', { label: state.room.label }), t('clearRoom'), true))) return;
+  if (!state.key || !state.ws || state.ws.readyState !== 1) return;
   state.ws.send(JSON.stringify({ type: 'clear', by: myName(), proof: await clearSecret(state.key) }));
 }
 
@@ -1088,13 +1093,36 @@ function urlPreviews(bubble, urls) {
 
 /* ---------- sheets ---------- */
 function openSheet(build) {
-  var s = $('sheet'); s.textContent = '';
+  var prev = onSheetClose; onSheetClose = null; if (prev) prev();
+  var s = $('sheet'); s.textContent = ''; s.className = 'sheet';
   build(s);
   $('veil').hidden = false;
 }
-function closeSheet() { $('veil').hidden = true; }
-$('veil').addEventListener('click', function (e) { if (e.target === $('veil')) closeSheet(); });
-document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeSheet(); });
+var onSheetClose = null;
+function closeSheet() {
+  $('veil').hidden = true; $('sheet').className = 'sheet';
+  var f = onSheetClose; onSheetClose = null; if (f) f();
+}
+document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !$('veil').hidden) closeSheet(); });
+
+// Full-screen confirmation, resolves true or false.
+function ask(title, text, okLabel, danger) {
+  return new Promise(function (res) {
+    var answered = false;
+    openSheet(function (s) {
+      if (danger) s.classList.add('warn');
+      s.append(el('h3', null, title), el('p', null, text));
+      var row = el('div', 'row');
+      var no = el('button', 'key', t('cancel'));
+      var ok = el('button', 'key ' + (danger ? 'danger' : 'primary'), okLabel);
+      no.onclick = function () { closeSheet(); };
+      ok.onclick = function () { answered = true; closeSheet(); };
+      row.append(no, ok); s.append(row);
+      setTimeout(function () { no.focus(); }, 0);
+    });
+    onSheetClose = function () { res(answered); };
+  });
+}
 
 function inviteSheet() {
   var link = inviteLink(state.room);
@@ -1131,7 +1159,7 @@ function codeSheet() {
     var rm = el('button', 'key', t('remove'));
     rm.onclick = async function () {
       var room = state.room;
-      if (!confirm(t('removeAsk', { label: room.label }))) return;
+      if (!(await ask(t('remove'), t('removeAsk', { label: room.label }), t('removeShort'), true))) return;
       await kdel('room:' + room.id);
       saveRooms(rooms().filter(function (x) { return x.id !== room.id; }));
       closeSheet(); showHome();
